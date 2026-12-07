@@ -12,6 +12,7 @@
   "type": "module",
   "dependencies": {
     "@mushinn/core": "link:../packages/core",
-    "@mushinn/winston": "link:../packages/adapters/winston"
+    "@mushinn/winston": "link:../packages/adapters/winston",
+    "@mushinn/pino":"link:../packages/adapters/pino"
   }
 }

@@ -7,9 +7,11 @@ import {
 } from "@mushinn/core";
 
 import { WinstonAdapter } from "@mushinn/winston";
+import { PinoAdapter } from "@mushinn/pino";
+
 
 LoggerService.configure(
-  new WinstonAdapter({
+  new PinoAdapter({
     // DEBUG is the most verbose level, so info/warn/error/debug all pass.
     // (At level INFO, debug would be filtered out by winston.)
     level: LoggerLevel.DEBUG,
