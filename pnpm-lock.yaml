@@ -217,18 +217,6 @@ importers:
         specifier: ^5.7.3
         version: 5.9.3
 
-  mushin-test:
-    dependencies:
-      '@mushinn/core':
-        specifier: link:../packages/core
-        version: link:../packages/core
-      '@mushinn/pino':
-        specifier: link:../packages/adapters/pino
-        version: link:../packages/adapters/pino
-      '@mushinn/winston':
-        specifier: link:../packages/adapters/winston
-        version: link:../packages/adapters/winston
-
   packages/adapters/pino:
     dependencies:
       pino:
