@@ -1,8 +1,10 @@
-# Mushin
+# @mushinn/core
 
-A multi-tenant, extensible logging library for Node.js.
+The core of **Mushin** — a multi-tenant, extensible logging library for Node.js.
 
 Mushin gives you **structured, per-request logging** with almost no boilerplate. You configure a logger **once** at startup, then use the `@Loggable()` decorator and `LoggerService` **anywhere** in your codebase. Every log line is automatically enriched with a per-request `threadId` and `userId` propagated through Node's `AsyncLocalStorage` — no manual context passing required.
+
+This package ships the framework-agnostic API. Pair it with an adapter, [`@mushinn/pino`](https://www.npmjs.com/package/@mushinn/pino) or [`@mushinn/winston`](https://www.npmjs.com/package/@mushinn/winston), to actually emit logs.
 
 ## Features
 
@@ -10,14 +12,7 @@ Mushin gives you **structured, per-request logging** with almost no boilerplate.
 - **`@Loggable()` decorator** — automatically logs method entry, exit, response, `timeTaken`, and errors.
 - **Automatic request context** — `threadId` (and optional `userId`) flow through async calls via `AsyncLocalStorage`, so concurrent requests never bleed into each other.
 - **Express middleware** — drop-in `requestContextMiddleware` opens a fresh context per HTTP request.
-- **Pluggable adapters** — ships with a Winston adapter (console + daily-rotating files); implement `LoggerAdapter` to target any backend.
-
-## Packages
-
-| Package | Description |
-| --- | --- |
-| `@mushinn/core` | Core API — `LoggerService`, `@Loggable`, `AsyncContextService`, middleware, interfaces. |
-| `@mushinn/winston` | Winston adapter — console + daily-rotating file transport. |
+- **Pluggable adapters** — implement `LoggerAdapter` to target any backend.
 
 ## Installation
 
@@ -25,7 +20,9 @@ Mushin gives you **structured, per-request logging** with almost no boilerplate.
 # core is always required
 npm install @mushinn/core
 
-# plus at least one adapter
+# plus one adapter
+npm install @mushinn/pino
+# or
 npm install @mushinn/winston
 ```
 
@@ -54,6 +51,22 @@ The library is used in two steps:
 ### 1. Configure the logger once (application startup)
 
 Do this a **single time**, as early as possible in your app's entry point (e.g. `main.ts` / `index.ts`). Calling `LoggerService.configure()` more than once throws an error — this is intentional, so the whole app shares one consistent logger.
+
+With Pino:
+
+```ts
+import { LoggerService, LoggerLevel } from "@mushinn/core";
+import { PinoAdapter } from "@mushinn/pino";
+
+LoggerService.configure(
+  new PinoAdapter({
+    level: LoggerLevel.DEBUG,
+    logDirectory: "./logs",
+  })
+);
+```
+
+Or with Winston:
 
 ```ts
 import { LoggerService, LoggerLevel } from "@mushinn/core";
@@ -115,6 +128,63 @@ LoggerService.debug("manual debug message");
 LoggerService.error("manual error message", new Error("something failed"));
 ```
 
+> **Sensitive data:** `@Loggable()` logs arguments and return values. Don't decorate methods that handle secrets as plain values. For class instances, you can hide a field with `@Exclude()` from `class-transformer`.
+
+## Adapters
+
+Both adapters write JSON to the console and to a daily log file.
+
+### Pino (`@mushinn/pino`)
+
+> The Pino adapter is **ESM only** for now: load it with `import`, not `require`.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `level` | `LoggerLevel.DEBUG` | Minimum level to log. |
+| `logDirectory` | `"./logs"` | Folder for log files. Created if missing. |
+| `datePattern` | `"dd-MM-yyyy"` | Date in the file name ([date-fns format](https://date-fns.org/docs/format)). |
+| `maxFiles` | unlimited | Rotated files to keep besides the current one. Only counts files created by the running process. |
+| `prettyConsole` | `false` | Human-readable, colored console output. The log file stays JSON. |
+
+`prettyConsole` needs `pino-pretty`, which you install yourself:
+
+```bash
+npm install pino-pretty
+```
+
+Files are named like `log.07-12-2026.1.log`.
+
+Pino writes `level` as a number (`20` debug, `30` info, `40` warn, `50` error):
+
+```json
+{"level":30,"userId":"user-123","threadId":"019...","timestamp":"07-12-2026 13:19:19:616","message":"manual info message"}
+```
+
+Errors passed to `LoggerService.error()` are serialized with their `type`, `message` and `stack`.
+
+Pino writes from a worker thread. If you need to force buffered logs out, for example before shutting down, keep a reference to the adapter and call `flush()`:
+
+```ts
+const adapter = new PinoAdapter();
+LoggerService.configure(adapter);
+
+// later
+await adapter.flush();
+```
+
+### Winston (`@mushinn/winston`)
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `level` | `LoggerLevel.DEBUG` | Minimum level to log. |
+| `logDirectory` | `"./logs"` | Folder for log files. |
+| `datePattern` | `"DD-MM-YYYY"` | Date in the file name (Moment.js format). |
+| `zippedArchive` | `false` | Gzip rotated files. |
+
+Files are named like `log-07-12-2026.log`.
+
+> **Switching adapters:** date patterns are not interchangeable. Pino uses `dd-MM-yyyy`, Winston uses `DD-MM-YYYY`.
+
 ## Per-request context
 
 Mushin uses `AsyncLocalStorage` so that a `threadId` (and optional `userId`) automatically attach to every log line produced during a request — including inside anything the request `await`s. Concurrent requests each get an isolated context, so their IDs never bleed across each other.
@@ -148,7 +218,7 @@ app.get("/users/:id", async (req, res) => {
 
 ### Without Express
 
-You can drive the context manually — useful for jobs, workers, or tests. This mirrors the `mushin-test` example:
+You can drive the context manually — useful for jobs, workers, or tests:
 
 ```ts
 import { requestContextMiddleware, AsyncContextService } from "@mushinn/core";
@@ -186,7 +256,7 @@ await Promise.all([
 
 | Method | Description |
 | --- | --- |
-| `runWithNewContext(fn)` | Runs `fn` inside a brand-new async context store. |
+| `runWithNewContext(fn)` | Runs `fn` inside a brand-new async context store. Does not return `fn`'s result. |
 | `setThreadId(id)` / `getThreadId()` | Set / read the current request's thread ID. |
 | `setUserId(id)` / `getUserId()` | Set / read the current request's user ID. |
 | `set(key, value)` / `get(key)` | Store / read arbitrary keys on the current context. |
@@ -243,36 +313,14 @@ interface LogEntry {
 }
 ```
 
-## Adapters
+`traceId`, `spanId` and `eventName` are reserved: core does not set them, and the Pino and Winston adapters do not write them.
 
-### Winston adapter
-
-`WinstonAdapter` logs to the console and to daily-rotating files.
-
-```ts
-import { WinstonAdapter } from "@mushinn/winston";
-
-new WinstonAdapter({
-  level: LoggerLevel.DEBUG, // default: DEBUG
-  logDirectory: "./logs",   // default: "./logs"
-  datePattern: "DD-MM-YYYY", // default: "DD-MM-YYYY"
-  zippedArchive: false,      // default: false (gzip rotated files)
-});
-```
-
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `level` | `LoggerLevel` | `DEBUG` | Minimum level to emit. |
-| `logDirectory` | `string` | `"./logs"` | Directory for rotating log files. |
-| `datePattern` | `string` | `"DD-MM-YYYY"` | Rotation/date pattern for filenames. |
-| `zippedArchive` | `boolean` | `false` | Gzip rotated log files. |
-
-### Writing a custom adapter
+## Writing a custom adapter
 
 Implement the `LoggerAdapter` interface and pass an instance to `LoggerService.configure()`:
 
 ```ts
-import { LoggerAdapter, LogEntry } from "@mushinn/core";
+import { LoggerService, LoggerAdapter, LogEntry } from "@mushinn/core";
 
 export class ConsoleAdapter implements LoggerAdapter {
   log(entry: LogEntry): void {
@@ -283,14 +331,13 @@ export class ConsoleAdapter implements LoggerAdapter {
 LoggerService.configure(new ConsoleAdapter());
 ```
 
-## Example project
+## Related packages
 
-A complete, runnable example lives in [`mushin-test/`](./mushin-test/test.ts). It demonstrates:
-
-- configuring the Winston adapter once at startup,
-- `@Loggable()` on sync, async, and throwing methods,
-- per-request `threadId` / `userId` isolation across sequential and concurrent requests,
-- all four manual log levels.
+| Package | Description |
+| --- | --- |
+| [`@mushinn/core`](https://www.npmjs.com/package/@mushinn/core) | Core API — `LoggerService`, `@Loggable`, `AsyncContextService`, middleware, interfaces. |
+| [`@mushinn/pino`](https://www.npmjs.com/package/@mushinn/pino) | Pino adapter: console (optionally pretty) + daily-rotating log files. |
+| [`@mushinn/winston`](https://www.npmjs.com/package/@mushinn/winston) | Winston adapter — console + daily-rotating file transport. |
 
 ## License
 
